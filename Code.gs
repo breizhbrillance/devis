@@ -7441,8 +7441,10 @@ function pennylaneClient_(c) {
   }
   var corps = { billing_address: { address: adresse, postal_code: cp, city: ville, country_alpha2: 'FR' },
                 payment_conditions: 'upon_receipt' };
-  var mail = String(c.email || '').trim();
-  if (mail) corps.emails = [mail];
+  /* v108zi — « hen-a-cars@orange.fr, henacars56@gmail.com » : plusieurs
+     adresses dans la case, une par entrée pour Pennylane. */
+  var mails = String(c.email || '').split(/[\s,;]+/).filter(function (x) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); });
+  if (mails.length) corps.emails = mails;
   var r;
   if (c.particulier) {
     /* v108ze — le prénom et le nom du devis, dans le bon ordre : le mot écrit
