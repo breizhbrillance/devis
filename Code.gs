@@ -1207,7 +1207,7 @@ function doPost(e) {
                    'poserDevis', 'suggestions', 'lienSignature',
                    'ficheJointe', 'ficheRetirer', 'ficheLire', 'aFaireRemise', 'recurrentRenouveler',
                    'absenceAjouter', 'absenceRetirer', 'commissions',
-                   'elementsPaie', 'etatNotifs', 'essaiNotif', 'telClient', 'disposSalaries', 'statsSociete', 'lierDevis', 'envoyerFacture', 'contratsMaj', 'interventionSuite', 'chantiersPeriode'];
+                   'elementsPaie', 'etatNotifs', 'essaiNotif', 'telClient', 'disposSalaries', 'statsSociete', 'lierDevis', 'envoyerFacture', 'contratsMaj', 'interventionSuite', 'chantiersPeriode', 'pennylaneClientMaj'];
     if (actions.indexOf(d.action) < 0) return reponse_({ ok: false, erreur: 'action inconnue' });
 
     // Un seul et même refus, que le nom soit inconnu ou le code faux.
@@ -1268,7 +1268,7 @@ function doPost(e) {
          /* v108 — les éléments de paie du mois ; v108e — l'état des notifications. */
          'elementsPaie', 'etatNotifs', 'essaiNotif', 'telClient', 'disposSalaries', 'statsSociete', 'lierDevis', 'envoyerFacture', 'contratsMaj', 'interventionSuite',
          /* v108zg — le planning d'un mois hors de la fenêtre du tableau. */
-         'chantiersPeriode']
+         'chantiersPeriode', 'pennylaneClientMaj']
       : agent
         ? ['connexion', 'config', 'photo', 'journal', 'planning', 'chantier', 'ficheLire', 'essaiNotif']
         : ['connexion', 'config', 'sync', 'photo', 'journal', 'statut',
@@ -1360,6 +1360,7 @@ function doPost(e) {
     if (d.action === 'lierDevis') { lock.waitLock(30000); return reponse_(lierDevis_(d, com)); }
     if (d.action === 'envoyerFacture') { lock.waitLock(30000); return reponse_(envoyerFactureMain_(d, com)); }
     if (d.action === 'contratsMaj') { lock.waitLock(30000); return reponse_(contratsMaj_(d, com)); }
+    if (d.action === 'pennylaneClientMaj') return reponse_(pennylaneClientMaj_(d, com));
     if (d.action === 'lotChantiers') return reponse_(lotChantiers_(d, com));
     if (d.action === 'recurrentNeuf' || d.action === 'recurrentModif' || d.action === 'recurrentStop') {
       /* Le verrou : deux créations en même temps prendraient le même numéro
@@ -7464,6 +7465,35 @@ function pennylaneClient_(c) {
   }
   if (!r.ok || !r.data || !r.data.id) throw new Error('création du client refusée : ' + r.erreur);
   return { id: Number(r.data.id), neuf: true, nom: corps.name || (corps.first_name + ' ' + corps.last_name) };
+}
+
+/* v108zi — « tu n'as pas bien enregistré les clients, il n'y a que la
+   désignation sur certains : mets toute l'adresse de facturation, prends
+   exemple sur les dernières factures ». Le gérant corrige une fiche client
+   Pennylane (entreprise) : nom, adresse de facturation, e-mail, SIREN, TVA,
+   destinataire. Seuls les champs donnés changent. */
+function pennylaneClientMaj_(d, com) {
+  if (!pennylaneJeton_()) return { ok: false, erreur: 'Pennylane n\'est pas connecté.' };
+  var id = String(d.id || '').replace(/\D/g, '');
+  if (!id) return { ok: false, erreur: 'quel client ?' };
+  var corps = {};
+  if (String(d.nom || '').trim()) corps.name = String(d.nom).trim();
+  if (String(d.adresse || '').trim() || String(d.cp || '').trim() || String(d.ville || '').trim()) {
+    corps.billing_address = { address: String(d.adresse || '').trim(), postal_code: String(d.cp || '').trim(),
+                              city: String(d.ville || '').trim(), country_alpha2: 'FR' };
+  }
+  if (String(d.email || '').trim()) corps.emails = [String(d.email).trim()];
+  var siren = String(d.siren || '').replace(/\D/g, '').slice(0, 9);
+  if (siren.length === 9) corps.reg_no = siren;
+  if (String(d.tva || '').trim()) corps.vat_number = String(d.tva).replace(/\s/g, '');
+  if (d.destinataire !== undefined) corps.recipient = String(d.destinataire || '').trim();
+  if (!Object.keys(corps).length) return { ok: false, erreur: 'rien à changer' };
+  var r = pennylaneAppel_('put', '/company_customers/' + id, corps);
+  if (!r.ok) return { ok: false, erreur: 'Pennylane refuse : ' + r.erreur };
+  tracerServeur_(com ? com.nom : '', 'CLIENT PENNYLANE CORRIGE', id + ' · ' + (corps.name || '') + ' · ' +
+                 (corps.billing_address ? corps.billing_address.address + ' ' + corps.billing_address.postal_code + ' ' + corps.billing_address.city : ''), '', d.appareil || '');
+  var x = r.data || {};
+  return { ok: true, id: x.id || id, nom: x.name || '', adresse: x.billing_address || null };
 }
 
 /** Le texte de bas de facture : comment payer. */
