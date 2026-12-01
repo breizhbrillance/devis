@@ -8029,6 +8029,11 @@ function facturesContrats_(periode, com, seul) {
     if (modC) {
       lignesC = lignesDuModele_(modC, modC.tva, mois);
       if (lignesC.length) lignesC[0].detail = phraseLissage_(ls[0].RYTHME);
+      /* v108zi — « Quai Ouest : 400 € » (octobre 399,97 €) : une facture
+         d'une seule ligne prend le montant du contrat, pas les centimes
+         d'écart de l'ancienne. */
+      var payees = lignesC.filter(function (l) { return l.prix; });
+      if (payees.length === 1 && payees[0].qte === 1) payees[0].prix = Math.round(attendu * 100) / 100;
     } else {
       /* v108zi — « la facture ne reprend pas tous les éléments du devis » (Bois
          Bâti) : sans facture Henrri à reprendre, les lignes du devis signé de
