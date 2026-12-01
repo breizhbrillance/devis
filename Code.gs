@@ -7477,7 +7477,8 @@ function pennylaneClientMaj_(d, com) {
   var id = String(d.id || '').replace(/\D/g, '');
   if (!id) return { ok: false, erreur: 'quel client ?' };
   var corps = {};
-  if (String(d.nom || '').trim()) corps.name = String(d.nom).trim();
+  /* d.nom est le nom de connexion du gérant : le nom du client vient dans d.nomClient. */
+  if (String(d.nomClient || '').trim()) corps.name = String(d.nomClient).trim();
   if (String(d.adresse || '').trim() || String(d.cp || '').trim() || String(d.ville || '').trim()) {
     corps.billing_address = { address: String(d.adresse || '').trim(), postal_code: String(d.cp || '').trim(),
                               city: String(d.ville || '').trim(), country_alpha2: 'FR' };
