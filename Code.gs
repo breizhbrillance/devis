@@ -7996,6 +7996,13 @@ function facturesContrats_(periode, com, seul) {
     if (modC) {
       lignesC = lignesDuModele_(modC, modC.tva, mois);
       if (lignesC.length) lignesC[0].detail = phraseLissage_(ls[0].RYTHME);
+    } else {
+      /* v108zi — « la facture ne reprend pas tous les éléments du devis » (Bois
+         Bâti) : sans facture Henrri à reprendre, les lignes du devis signé de
+         l'appli, autant de fois qu'il y a de passages dans le mois (53 € le
+         passage, 106 € le mois → chaque ligne × 2). Seulement quand le compte
+         tombe juste ; sinon, la ligne du contrat comme avant. */
+      try { lignesC = lignesDuDevisContrat_(devisDuContrat_(ls), attendu, mois) || null; } catch (eDv) { lignesC = null; }
     }
     /* v108zi — REMISE_PCT (« remise de 10 % pour le local à Theix ») : une
        remise sur le total HT du contrat, écrite sur la facture. */
@@ -8567,6 +8574,33 @@ function lignesDuModele_(m, tva, mois) {
                  : { libelle: date(l.designation) + (q !== 1 ? ' (' + String(q).replace('.', ',') + ' × ' + String(pu).replace('.', ',') + ' €)' : ''),
                      qte: 1, prix: l.montant, tva: tva };
   });
+}
+
+/* v108zi — les lignes du devis d'un contrat, répétées k fois (k passages). */
+function lignesDuDevisContrat_(num, attendu, mois) {
+  num = String(num || '').trim();
+  if (!num || !(attendu > 0)) return null;
+  var ls = (lignesParDevis_()[num] || []).slice().sort(function (a, b) { return (Number(a.ORDRE) || 0) - (Number(b.ORDRE) || 0); });
+  ls = ls.filter(function (l) { return String(l.DESIGNATION || '').trim() || Number(l.TOTAL_HT); });
+  if (!ls.length) return null;
+  var tot = 0;
+  ls.forEach(function (l) { tot += Number(l.TOTAL_HT) || 0; });
+  tot = Math.round(tot * 100) / 100;
+  if (!(tot > 0)) return null;
+  var k = attendu / tot, kr = Math.round(k);
+  if (kr < 1 || Math.abs(k - kr) > 0.001) return null;
+  var out = ls.map(function (l) {
+    var q = Number(l.QTE) || 1, pu = Number(l.PU_HT) || 0, th = Number(l.TOTAL_HT) || 0;
+    var juste = Math.abs(Math.round(q * pu * 100) / 100 - th) < 0.005 && Math.abs(Math.round(pu * 100) / 100 - pu) < 0.00001;
+    var lib = String(l.DESIGNATION || '').trim();
+    var x = juste ? { libelle: lib, qte: Math.round(q * kr * 1000) / 1000, prix: pu, tva: Number(l.TVA) || 20 }
+                  : { libelle: lib + (kr > 1 ? ' (× ' + kr + ')' : ''), qte: kr, prix: th, tva: Number(l.TVA) || 20 };
+    if (String(l.DETAIL || '').trim()) x.detail = String(l.DETAIL).trim();
+    return x;
+  });
+  var phrase = kr + ' passage' + (kr > 1 ? 's' : '') + ' en ' + moisLisible_(mois) + ' — devis ' + num + '.';
+  out[0].detail = phrase + (out[0].detail ? ' ' + out[0].detail : '');
+  return out;
 }
 
 /** Le brouillon d'une intervention sans devis : le prix vient de l'appli. */
