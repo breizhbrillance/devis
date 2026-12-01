@@ -7502,14 +7502,14 @@ function pennylaneBrouillon_(o) {
   if (o.description) corps.pdf_description = String(o.description).slice(0, 5000);
   if (o.remiseHt > 0) {
     corps.discount = { type: 'absolute', value: prixApi_(o.remiseHt) };
-    corps.pdf_description = String(corps.pdf_description || '') + ' Geste commercial accordé : ' +
-      String(o.remiseTtc.toFixed(2)).replace('.', ',') + ' € TTC.';
+    corps.pdf_description = String(corps.pdf_description || '') + ' ' + (o.remiseTexte || ('Geste commercial accordé : ' +
+      String(o.remiseTtc.toFixed(2)).replace('.', ',') + ' € TTC.'));
   }
   var r = pennylaneAppel_('post', '/customer_invoices', corps);
   if ((!r.ok || !r.data || !r.data.id) && o.remiseHt > 0) {
     /* Pennylane refuse la remise globale : une ligne « Geste commercial » négative. */
     delete corps.discount;
-    corps.invoice_lines.push({ label: 'Geste commercial', quantity: 1, raw_currency_unit_price: prixApi_(-o.remiseHt),
+    corps.invoice_lines.push({ label: o.remiseTexte ? o.remiseTexte.replace(/\.$/, '') : 'Geste commercial', quantity: 1, raw_currency_unit_price: prixApi_(-o.remiseHt),
                                unit: 'piece', vat_rate: corps.invoice_lines[0].vat_rate });
     r = pennylaneAppel_('post', '/customer_invoices', corps);
   }
@@ -7997,6 +7997,14 @@ function facturesContrats_(periode, com, seul) {
       lignesC = lignesDuModele_(modC, modC.tva, mois);
       if (lignesC.length) lignesC[0].detail = phraseLissage_(ls[0].RYTHME);
     }
+    /* v108zi — REMISE_PCT (« remise de 10 % pour le local à Theix ») : une
+       remise sur le total HT du contrat, écrite sur la facture. */
+    var remPct = 0;
+    ls.forEach(function (l) { var x = Number(String(l.REMISE_PCT || '').replace(',', '.').replace('%', '')) || 0; if (x > remPct) remPct = x; });
+    var remHtC = remPct > 0 ? Math.round(attendu * remPct) / 100 : 0;
+    var tauxC = (function () { var l0 = ls[0]; var part = estParticulier_(t('CLIENT_FACTURE') || nom, t('PARTICULIER'));
+      return part ? 10 : (String(l0.TVA) === '' ? 20 : Number(l0.TVA)); })();
+    var remTtcC = Math.round(remHtC * (100 + tauxC)) / 100;
     var res = null, erreur = '';
     try {
       res = pennylaneBrouillon_({
@@ -8006,9 +8014,11 @@ function facturesContrats_(periode, com, seul) {
                   particulier: estParticulier_(t('CLIENT_FACTURE') || nom, t('PARTICULIER')), idConnu: t('ID_PENNYLANE') },
         sujet: 'Facture ' + moisLisible_(mois) + ' — contrat d\'entretien ' + nom,
         description: 'Contrat d\'entretien — ' + moisLisible_(mois) + '.',
+        remiseHt: remHtC, remiseTtc: remTtcC, remiseTexte: remPct ? 'Remise de ' + String(remPct).replace('.', ',') + ' % sur le contrat.' : '',
         lignes: lignesC || ls.map(function (l) {
           var part = estParticulier_(t('CLIENT_FACTURE') || nom, t('PARTICULIER'));
-          return { libelle: String(l.LIGNE || 'Entretien des locaux') + ' — ' + moisLisible_(mois),
+          /* v108zi — LIBELLE : la désignation des factures précédentes. */
+          return { libelle: String(l.LIBELLE || '').trim() || (String(l.LIGNE || 'Entretien des locaux') + ' — ' + moisLisible_(mois)),
                    prix: l._montant, tva: part ? 10 : (String(l.TVA) === '' ? 20 : Number(l.TVA)), qte: 1,
                    detail: phraseLissage_(l.RYTHME) };
         })
@@ -8023,7 +8033,7 @@ function facturesContrats_(periode, com, seul) {
       if (cI >= 0) ls.forEach(function (l) { if (!String(l.ID_PENNYLANE || '').trim()) sh.getRange(l._rang, cI + 1).setValue(res.client.id); });
     }
     var r = finirFacturePennylane_(res, erreur, { num: cle, client: nom, type: 'CONTRAT', periode: mois,
-                                                    passages: '', attendu: Math.round(attendu * 100) / 100, com: com });
+                                                    passages: '', attendu: Math.round((attendu - remHtC) * 100) / 100, com: com });
     if (r.ok) {
       faits.push({ client: nom, ht: r.ht, idPennylane: r.idPennylane, ecart: r.ecart });
       if (!com) {
@@ -8543,11 +8553,18 @@ function lignesDuModele_(m, tva, mois) {
     return String(t).replace(/\b(0[1-9]|1[0-2])\/(\d{2})\b/g, mm + '/' + aa)
       .replace(/\b(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)\b/gi, nom);
   };
-  return m.lignes.filter(function (l) { return l.montant !== 0; }).map(function (l) {
+  /* v108zi — « conserve bien toutes les lignes » : les lignes à 0 € qui
+     décrivent la prestation (surface, zones exclues…) restent. Et un prix
+     unitaire à 4 décimales (0,4167 €) ne s'arrondit plus à 0,42 € : Pennylane
+     ne garde que 2 décimales, alors la ligne passe au montant de l'ancienne
+     facture, quantité rappelée dans le libellé. */
+  return m.lignes.filter(function (l) { return l.montant !== 0 || String(l.designation || '').trim(); }).map(function (l) {
     var q = l.qte || 1, pu = l.pu;
-    var juste = Math.abs(Math.round(q * pu * 100) / 100 - l.montant) < 0.005;
-    return juste ? { libelle: date(l.designation), qte: q, prix: pu, tva: tva }
-                 : { libelle: date(l.designation) + (q !== 1 ? ' (× ' + String(q).replace('.', ',') + ')' : ''),
+    var pu2 = Math.round(pu * 100) / 100;
+    var juste = Math.abs(Math.round(q * pu2 * 100) / 100 - l.montant) < 0.005;
+    if (l.montant === 0) return { libelle: date(l.designation), qte: 1, prix: 0, tva: tva };
+    return juste ? { libelle: date(l.designation), qte: q, prix: pu2, tva: tva }
+                 : { libelle: date(l.designation) + (q !== 1 ? ' (' + String(q).replace('.', ',') + ' × ' + String(pu).replace('.', ',') + ' €)' : ''),
                      qte: 1, prix: l.montant, tva: tva };
   });
 }
@@ -13226,6 +13243,9 @@ function contratsMaj_(d, com) {
   var lignes = d.lignes || [];
   if (!lignes.length) return { ok: false, erreur: 'rien à mettre à jour' };
   colonneAssuree_(SH_CONTRATS_, 'MONTANTS_MOIS');
+  /* v108zi — la désignation des factures précédentes et la remise. */
+  if (lignes.some(function (l) { return l.libelle !== undefined; })) colonneAssuree_(SH_CONTRATS_, 'LIBELLE');
+  if (lignes.some(function (l) { return l.remisePct !== undefined; })) colonneAssuree_(SH_CONTRATS_, 'REMISE_PCT');
   var sh = SpreadsheetApp.getActive().getSheetByName(SH_CONTRATS_);
   var v = sh.getDataRange().getValues(), en = v[0].map(function (x) { return String(x).trim(); });
   var col = function (h) { return en.indexOf(h); };
@@ -13233,7 +13253,8 @@ function contratsMaj_(d, com) {
   var rang = {};
   for (var i = 1; i < v.length; i++) if (String(v[i][col('CONTRAT')] || '').trim()) rang[cle(v[i][col('CONTRAT')], v[i][col('LIGNE')])] = i + 1;
   var map = { mensuel: 'MENSUEL_HT', series: 'SERIES', tva: 'TVA', client: 'CLIENT_FACTURE', email: 'EMAIL', particulier: 'PARTICULIER',
-              actif: 'ACTIF', montantsMois: 'MONTANTS_MOIS', rythme: 'RYTHME', note: 'NOTE', siren: 'SIREN', adresse: 'ADRESSE', cp: 'CP', ville: 'VILLE' };
+              actif: 'ACTIF', montantsMois: 'MONTANTS_MOIS', rythme: 'RYTHME', note: 'NOTE', siren: 'SIREN', adresse: 'ADRESSE', cp: 'CP', ville: 'VILLE',
+              libelle: 'LIBELLE', remisePct: 'REMISE_PCT', idPennylane: 'ID_PENNYLANE' };
   var crees = 0, modifies = 0, faits = [];
   lignes.forEach(function (l) {
     var c = String(l.contrat || '').trim(), li = String(l.ligne || 'Entretien des locaux').trim();
