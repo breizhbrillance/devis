@@ -678,7 +678,8 @@ var REGLAGES_DEFAUT_ = [
    une fois : un canapé vaut 150 € quand on se déplace pour lui seul, 70 € quand
    on est déjà chez le client pour autre chose. */
 var ENTETES_CATALOGUE_ = ['CATEGORIE', 'DESIGNATION', 'DETAIL', 'UNITE', 'PU_HT',
-                          'TVA', 'TYPE', 'ACTIF', 'REFERENCE', 'NATURES', 'PU_COMPLEMENT'];
+                          'TVA', 'TYPE', 'ACTIF', 'REFERENCE', 'NATURES', 'PU_COMPLEMENT',
+                          'PU_PLACE', 'PU_MINI', 'TRANCHES'];
 
 /* Les lignes peuvent avoir 10 ou 11 colonnes : celles qui n'ont pas de prix de
    complément s'arrêtent à NATURES, et c'est l'écriture qui complète. */
@@ -4500,6 +4501,10 @@ function natureDevis_(v) {
   if (n === 'VITRERIE' || n === 'VITRAGE' || n === 'VITRAGES') return 'VITRERIE';
   if (n === 'FACADE' || n === 'FAÇADE' || n === 'FACADES' || n === 'FAÇADES') return 'FACADE';
   if (n === 'REMISE' || n === 'REMISE EN ETAT' || n === 'REMISE_EN_ETAT') return 'REMISE';
+  /* Injection / extraction : les textiles ne sont plus une annexe de la remise
+     en état, c'est une nature de devis à part entière (tapis, canapés,
+     matelas, moquettes). */
+  if (n.indexOf('INJECTION') >= 0 || n.indexOf('EXTRACTION') >= 0 || n.indexOf('TEXTILE') >= 0) return 'INJECTION';
   return 'CHANTIER';
 }
 
@@ -4524,7 +4529,7 @@ function natureOuVide_(v) {
 function natureChoisie_(v) {
   var n = String(v || '').toUpperCase().trim();
   if (!n) return '';
-  return ['ENTRETIEN', 'VITRERIE', 'CHANTIER', 'REMISE', 'FACADE', NATURE_RDV_].indexOf(n) >= 0 ? n : '';
+  return ['ENTRETIEN', 'VITRERIE', 'CHANTIER', 'REMISE', 'FACADE', 'INJECTION', NATURE_RDV_].indexOf(n) >= 0 ? n : '';
 }
 
 
@@ -4534,7 +4539,8 @@ function natureLisible_(v) {
   if (n === 'ENTRETIEN') return 'Entretien des locaux';
   if (n === 'VITRERIE') return 'Vitrages et menuiseries';
   if (n === 'REMISE') return 'Remise en état';
-  if (n === 'FACADE') return 'Nettoyage de façade';
+  if (n === 'FACADE') return 'Nettoyage extérieurs';
+  if (n === 'INJECTION') return 'Injection / extraction';
   return 'Nettoyage de fin de chantier';
 }
 
@@ -6117,7 +6123,7 @@ function lireReglages_() {
 function lireCatalogue_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(SH.CATALOGUE);
   if (!sh || sh.getLastRow() < 2) return [];
-  var large = Math.max(10, sh.getLastColumn());
+  var large = Math.max(14, sh.getLastColumn());
   return sh.getRange(2, 1, sh.getLastRow() - 1, large).getValues()
     .filter(function (r) { return String(r[1]).trim() && estActif_(r[7]); })
     .map(function (r) {
@@ -6128,7 +6134,13 @@ function lireCatalogue_() {
         type: String(r[6] || '').toUpperCase() === 'MENSUEL' ? 'MENSUEL' : 'PONCTUEL',
         reference: String(r[8] || '').trim(),
         natures: naturesCatalogue_(r[9]),
-        puComplement: Number(r[10]) || 0
+        puComplement: Number(r[10]) || 0,
+        /* Barèmes : prix de la place suivante (canapés), minimum de
+           facturation, et tranches dégressives au mètre carré. Trois colonnes
+           facultatives — un catalogue qui ne les a pas se lit comme avant. */
+        puPlace: Number(r[11]) || 0,
+        puMini: Number(r[12]) || 0,
+        tranches: String(r[13] == null ? '' : r[13]).trim()
       };
     });
 }
@@ -6624,6 +6636,89 @@ function puCatalogue_(p, lignes) {
   return autrePrestationPayante_(lignes, p.reference) ? comp : base;
 }
 
+/* ================= BARÈMES DU CATALOGUE =================
+   Jumeau serveur du calcul que fait l'application. Les deux doivent donner
+   le même montant au centime : c'est tout l'objet du contrôle des tarifs.
+   Trois mécanismes, dans cet ordre :
+     TRANCHES  « 50:6 / 100:5 / +:450F »  jusqu'à 50 m² à 6 €, de 51 à 100 à
+               5 €, au-delà un forfait de 450 € (le F dit « forfait »).
+     PU_PLACE  première place au prix du catalogue, chaque place suivante à
+               ce prix-là (canapé 3 places : 90 + 15 + 15 = 120 €).
+     PU_MINI   minimum de facturation, s'il y en a un.
+   Un catalogue sans ces colonnes se calcule comme avant : quantité × prix. */
+
+function nbBareme_(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  var n = Number(String(v).replace(',', '.'));
+  return isFinite(n) ? n : 0;
+}
+
+function champBareme_(p, noms) {
+  for (var i = 0; i < noms.length; i++) {
+    if (p && p[noms[i]] !== undefined && p[noms[i]] !== null && p[noms[i]] !== '') return p[noms[i]];
+  }
+  return '';
+}
+
+function puPlaceDe_(p) { return nbBareme_(champBareme_(p, ['puPlace', 'PU_PLACE', 'pu_place'])); }
+function puMiniDe_(p)  { return nbBareme_(champBareme_(p, ['puMini', 'PU_MINI', 'pu_mini'])); }
+
+function tranchesDe_(p) {
+  var s = String(champBareme_(p, ['tranches', 'TRANCHES']) || '').trim();
+  if (!s) return null;
+  var out = [];
+  s.split('/').forEach(function (bout) {
+    var m = String(bout).trim().split(':');
+    if (m.length !== 2) return;
+    var borne = String(m[0]).trim();
+    var val = String(m[1]).trim();
+    var forfait = /F$/i.test(val);
+    if (forfait) val = val.slice(0, -1);
+    var v = nbBareme_(val);
+    if (!(v > 0)) return;
+    out.push({ jusqua: (borne === '+' || borne === '') ? null : nbBareme_(borne),
+               valeur: v, forfait: forfait });
+  });
+  if (!out.length) return null;
+  /* Les bornes sont triées : l'ordre d'écriture dans le classeur ne doit pas
+     décider du prix. « + » (sans borne) passe toujours en dernier. */
+  out.sort(function (a, b) {
+    if (a.jusqua === null) return 1;
+    if (b.jusqua === null) return -1;
+    return a.jusqua - b.jusqua;
+  });
+  return out;
+}
+
+function aUnBareme_(p) {
+  return !!(tranchesDe_(p) || puPlaceDe_(p) > 0 || puMiniDe_(p) > 0);
+}
+
+function arrondi2Bareme_(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+function montantBareme_(p, qte, base) {
+  qte = Number(qte) || 0;
+  base = Number(base);
+  if (!isFinite(base)) base = Number(p && p.pu) || 0;
+
+  var tr = tranchesDe_(p);
+  if (tr) {
+    for (var i = 0; i < tr.length; i++) {
+      if (tr[i].jusqua === null || qte <= tr[i].jusqua) {
+        return tr[i].forfait ? arrondi2Bareme_(tr[i].valeur) : arrondi2Bareme_(qte * tr[i].valeur);
+      }
+    }
+  }
+
+  var place = puPlaceDe_(p);
+  if (place > 0) return arrondi2Bareme_(base + Math.max(0, qte - 1) * place);
+
+  var m = arrondi2Bareme_(qte * base);
+  var mini = puMiniDe_(p);
+  if (mini > 0 && qte > 0 && m < mini) return mini;
+  return m;
+}
+
 function controlerTarifs_(devis, reg, communes) {
   var lignes = (devis && devis.lignes) || [];
   if (!lignes.length) return '';
@@ -6698,12 +6793,28 @@ function controlerTarifs_(devis, reg, communes) {
     } else if (!p) {
       ecarts.push(rang + ' : hors catalogue');
     } else {
-      var attendu = prixAttendu_(puCatalogue_(p, lignes), tauxKm, reg), recu = Number(l.pu) || 0;
-      if (tauxEtat > 0) attendu = Math.round(attendu * (1 + tauxEtat / 100) * 10000) / 10000;
-      if (Math.abs(attendu - recu) > 0.005) {
-        ecarts.push(rang + ' : prix ' + recu + ' au lieu de ' + attendu +
-                    (tauxKm > 0 ? ' (éloignement compris)' : '') +
-                    (tauxEtat > 0 ? ' (site très sale +' + tauxEtat + ' % compris)' : ''));
+      if (aUnBareme_(p)) {
+        /* Une prestation à barème ne se juge pas au prix unitaire : c'est la
+           quantité saisie par le commercial (qteSaisie, qu'une application à
+           jour renvoie) qui donne le montant dû, et c'est ce montant que la
+           ligne doit porter — éloignement et état des lieux compris. */
+        var qS = Number(l.qteSaisie !== undefined ? l.qteSaisie : l.qte) || 0;
+        var duB = prixAttendu_(montantBareme_(p, qS, puCatalogue_(p, lignes)), tauxKm, reg);
+        if (tauxEtat > 0) duB = Math.round(duB * (1 + tauxEtat / 100) * 10000) / 10000;
+        var recuB = Math.round((Number(l.qte) || 0) * (Number(l.pu) || 0) * 100) / 100;
+        if (Math.abs(duB - recuB) > 0.05) {
+          ecarts.push(rang + ' : montant ' + recuB + ' € au lieu de ' + duB + ' €' +
+                      (tauxKm > 0 ? ' (éloignement compris)' : '') +
+                      (tauxEtat > 0 ? ' (site très sale +' + tauxEtat + ' % compris)' : ''));
+        }
+      } else {
+        var attendu = prixAttendu_(puCatalogue_(p, lignes), tauxKm, reg), recu = Number(l.pu) || 0;
+        if (tauxEtat > 0) attendu = Math.round(attendu * (1 + tauxEtat / 100) * 10000) / 10000;
+        if (Math.abs(attendu - recu) > 0.005) {
+          ecarts.push(rang + ' : prix ' + recu + ' au lieu de ' + attendu +
+                      (tauxKm > 0 ? ' (éloignement compris)' : '') +
+                      (tauxEtat > 0 ? ' (site très sale +' + tauxEtat + ' % compris)' : ''));
+        }
       }
       /* Chaque prestation dit dans quelles natures elle se vend. Les vitrages
          ne se mêlent pas à un entretien : ils ne passent pas à la même
