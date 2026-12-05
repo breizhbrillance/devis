@@ -894,12 +894,22 @@
         <b>Vitrages et menuiseries</b>
         <span>Vitres, rails, appuis, volets. Toujours un devis séparé.</span>
       </button>
-      <!-- La façade est un chantier à part, comme la vitrerie : le nettoyage et
-           l'antimousse au mètre carré, la nacelle à la journée. Elle ne se vend
-           qu'en une fois, mais l'équipe part de l'agence et le trajet se paie. -->
+      <!-- Les extérieurs sont un chantier à part, comme la vitrerie : le
+           nettoyage et l'antimousse au mètre carré, la nacelle à la journée.
+           Façade et terrasse sont le même métier, la même machine et souvent
+           la même journée : les séparer obligeait le commercial à ouvrir
+           « façade » pour vendre une terrasse. -->
       <button class="choix" id="chFAC" onclick="choisirNature('FACADE')">
-        <b>Nettoyage de façade</b>
-        <span>Nettoyage, antimousse, nacelle. Une intervention, facturée une fois.</span>
+        <b>Nettoyage extérieurs</b>
+        <span>Façade et terrasse : nettoyage, antimousse, hydrofuge, nacelle.</span>
+      </button>
+      <!-- L'injection-extraction : tout ce qui est textile et se nettoie à la
+           machine à injection. Rangée jusqu'ici sous la remise en état, elle
+           n'avait rien à y faire — on ne vend pas un canapé avec une fin de
+           chantier. -->
+      <button class="choix" id="chINJ" onclick="choisirNature('INJECTION')">
+        <b>Injection / extraction</b>
+        <span>Moquettes, tapis, canapés, fauteuils et matelas.</span>
       </button>
       <div id="blocFreq" class="hide">
         <label id="lFreq">Rythme des passages</label>
@@ -1729,11 +1739,11 @@
   </div>
 </dialog>
 
-<script src="config.js?v=108zh"></script>
-<script src="jspdf.umd.min.js?v=108zh"></script>
-<script src="police.js?v=108zh"></script>
-<script src="logo.js?v=108zh"></script>
-<script src="pdf.js?v=108zh"></script>
-<script src="app.js?v=108zh"></script>
+<script src="config.js?v=109"></script>
+<script src="jspdf.umd.min.js?v=109"></script>
+<script src="police.js?v=109"></script>
+<script src="logo.js?v=109"></script>
+<script src="pdf.js?v=109"></script>
+<script src="app.js?v=109"></script>
 </body>
 </html>

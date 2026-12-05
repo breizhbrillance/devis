@@ -409,7 +409,7 @@ var PDF = (function () {
       /* v108e — plus de ligne « Prix d'un passage HT » (demande de Simon,
          10 novembre 2026) : le client lit le total au mois. */
       police('normal', 9, [255, 255, 255]);
-      doc.text('Passages par mois (sur 52 sem.)', xL, yt, { align: 'right' });
+      doc.text('Passages par mois', xL, yt, { align: 'right' });
       doc.text(nbPassages(passages), R - 4, yt, { align: 'right' });
       yt += 5.4;
     }

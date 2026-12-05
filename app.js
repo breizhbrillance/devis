@@ -12,7 +12,7 @@ var REMISE = {valeur:0, muet:false};
    C'est le devis qui est ponctuel ou récurrent, pas la prestation : le même
    lavage de sols se vend une fois en fin de chantier et quatre fois par mois
    en entretien. */
-var NATURE = null;      // 'ENTRETIEN' | 'VITRERIE' | 'FACADE' | 'CHANTIER' | 'REMISE'
+var NATURE = null;      // 'ENTRETIEN' | 'VITRERIE' | 'FACADE' | 'CHANTIER' | 'REMISE' | 'INJECTION'
 var ETAT = 'NORMAL';    // état du site constaté : 'NORMAL' | 'TRES_SALE'
 var PASSAGES = 0;       // par mois, seulement pour un entretien
 var ENGAGEMENT = { mois: 0, tacite: true };
@@ -367,7 +367,7 @@ function demarrer(){
    application posée sur l'écran d'accueil garde sa propre copie du site : elle
    peut rester sur une ancienne version alors que Safari a la nouvelle. Sans ce
    repère, impossible de savoir laquelle tourne. */
-var VERSION_APP = 'v108o';
+var VERSION_APP = 'v109';
 
 /* v93 — le mode sombre. La classe est posée dans le <head> avant le premier
    dessin ; ici on ne fait que basculer, garder le choix, et dire sur chaque
@@ -1449,6 +1449,7 @@ function majNature(){
   if($('chENS')){ $('chENS').classList.toggle('hide', !pro); $('chENS').classList.toggle('on', NATURE === 'ENTRETIEN' && SANS_CONTRAT); }
   $('chVIT').classList.toggle('on', NATURE === 'VITRERIE');
   $('chFAC').classList.toggle('on', NATURE === 'FACADE');
+  if($('chINJ')) $('chINJ').classList.toggle('on', NATURE === 'INJECTION');
   $('chCHA').classList.toggle('on', NATURE === 'CHANTIER');
   $('chREM').classList.toggle('on', NATURE === 'REMISE');
   /* Un entretien est toujours au contrat ; une vitrerie se vend au contrat ou
@@ -1554,7 +1555,8 @@ function appelMail(tu){
 function sujetMailPropose(){
   var n = String(NATURE || '').toUpperCase();
   var quoi = n === 'ENTRETIEN' ? 'entretien des locaux' : n === 'VITRERIE' ? 'nettoyage des vitrages'
-           : n === 'FACADE' ? 'nettoyage de façade' : n === 'REMISE' ? 'remise en état'
+           : n === 'FACADE' ? 'nettoyage extérieur' : n === 'REMISE' ? 'remise en état'
+           : n === 'INJECTION' ? 'nettoyage par injection-extraction'
            : n === 'CHANTIER' ? 'nettoyage de fin de chantier' : 'prestation de nettoyage';
   return 'Devis ' + quoi + ' — BREIZH BRILLANCE';
 }
@@ -1611,7 +1613,8 @@ function libelleNature(n){
   n = String(n || NATURE || '').toUpperCase();
   if(n === 'ENTRETIEN') return 'Entretien des locaux';
   if(n === 'VITRERIE')  return 'Vitrages et menuiseries';
-  if(n === 'FACADE')    return 'Nettoyage de façade';
+  if(n === 'FACADE')    return 'Nettoyage extérieurs';
+  if(n === 'INJECTION') return 'Injection / extraction';
   if(n === 'REMISE')    return 'Remise en état';
   return 'Nettoyage de fin de chantier';
 }
@@ -1632,7 +1635,7 @@ function objetAuto(){ return NATURE ? libelleNature(NATURE) : ''; }
 function estObjetAuto(t){
   t = String(t || '').trim().toLowerCase();
   if(!t) return true;                       // vide : à nous
-  return ['ENTRETIEN','VITRERIE','FACADE','REMISE','CHANTIER']
+  return ['ENTRETIEN','VITRERIE','FACADE','REMISE','CHANTIER','INJECTION']
     .some(function(n){ return libelleNature(n).toLowerCase() === t; });
 }
 function poserObjet(){
@@ -1933,7 +1936,15 @@ function ligneDe(cle){
   for(var i = 0; i < LIGNES.length; i++){ if(clePresta(LIGNES[i]) === cle) return LIGNES[i]; }
   return null;
 }
-function qteDe(cle){ var l = ligneDe(cle); return l ? (Number(l.qte) || 0) : 0; }
+function qteDe(cle){
+  var l = ligneDe(cle);
+  if(!l) return 0;
+  /* Une ligne passée en forfait porte 1 en quantité : c'est la quantité
+     saisie qu'il faut rendre, sinon le commercial voit son canapé 3 places
+     retomber à 1 dès qu'il rouvre l'écran. */
+  if(l.qteSaisie !== undefined) return Number(l.qteSaisie) || 0;
+  return Number(l.qte) || 0;
+}
 
 /* L'ordre des lignes suit le catalogue, pas l'ordre de saisie : le devis
    imprimé se lit alors comme la liste que le client vient de voir remplir. */
@@ -1948,6 +1959,159 @@ function ordonnerLignes(){
   });
 }
 
+
+/* ====================== LES BARÈMES DU CATALOGUE ======================
+
+   Jusqu'ici une ligne valait toujours « quantité × prix unitaire ». Trois
+   prestations arrivées en décembre 2026 ne rentrent pas dans cette règle :
+
+   - le canapé se chiffre à la place — 90 € la première, 15 € les suivantes ;
+   - le tapis se vend au mètre carré, mais pas en dessous de 70 € : sortir la
+     machine pour une descente de lit coûte le même déplacement ;
+   - la moquette est dégressive, et devient un forfait au-delà de 100 m².
+
+   Le devis n'affiche jamais un prix unitaire qui ne serait pas le tarif : un
+   client qui compare deux devis lirait « 35 € du m² » là où le tarif est 20.
+   Donc dès que le barème s'écarte du produit simple, la ligne bascule en
+   forfait d'une unité, et la désignation dit la quantité réelle. Quand le
+   barème retombe sur « quantité × tarif » — un tapis de 6 m², une moquette
+   de 40 m² — la ligne garde sa forme habituelle, qui se lit mieux.
+
+   Les trois barèmes se règlent dans le CATALOGUE, pas dans ce fichier :
+   colonnes PU_PLACE, PU_MINI et TRANCHES. Simon change un prix sans que
+   personne ne touche au code. */
+
+function nbBareme(v){
+  var n = Number(String(v === null || v === undefined ? '' : v).replace(',', '.').trim());
+  return isFinite(n) ? n : 0;
+}
+/* Le classeur peut nommer ses colonnes de plusieurs façons selon la façon
+   dont elles ont été ajoutées : on accepte les trois écritures plutôt que
+   d'imposer la nôtre. */
+function champBareme(p, noms){
+  for(var i = 0; i < noms.length; i++){
+    var v = p && p[noms[i]];
+    if(v !== undefined && v !== null && String(v).trim() !== '') return v;
+  }
+  return '';
+}
+function puPlaceDe(p){ return nbBareme(champBareme(p, ['puPlace','PU_PLACE','pu_place'])); }
+function puMiniDe(p){  return nbBareme(champBareme(p, ['puMini','PU_MINI','pu_mini'])); }
+
+/* « 50:6 / 100:5 / +:450F » se lit : jusqu'à 50 unités le tarif est 6, de 51
+   à 100 il est 5, au-delà c'est un forfait de 450. Le F final marque le
+   forfait ; sans lui la valeur est un prix unitaire. */
+function tranchesDe(p){
+  var s = String(champBareme(p, ['tranches','TRANCHES','bareme','BAREME'])).trim();
+  if(!s) return null;
+  var out = [];
+  s.split(/[\/;]/).forEach(function(m){
+    m = String(m).trim();
+    if(!m) return;
+    var d = m.split(':');
+    if(d.length !== 2) return;
+    var borne = d[0].trim(), val = d[1].trim();
+    var forfait = /f$/i.test(val);
+    out.push({ jusqua: (borne === '+' || borne === '*') ? null : nbBareme(borne),
+               valeur: nbBareme(val.replace(/f$/i, '')),
+               forfait: forfait });
+  });
+  if(!out.length) return null;
+  /* Les bornes dans le désordre donneraient un tarif au hasard : on les
+     remet en ordre, la tranche ouverte à la fin. */
+  out.sort(function(a, b){
+    if(a.jusqua === null) return 1;
+    if(b.jusqua === null) return -1;
+    return a.jusqua - b.jusqua;
+  });
+  return out;
+}
+function aUnBareme(p){
+  return puPlaceDe(p) > 0 || puMiniDe(p) > 0 || !!tranchesDe(p);
+}
+function arrondi2(n){ return Math.round((Number(n) || 0) * 100) / 100; }
+
+/* Ce que coûte cette prestation pour cette quantité, barème compris. */
+function montantBareme(p, qte){
+  qte = Number(qte) || 0;
+  var base = Number(prixCatalogue(p)) || 0;
+  var tr = tranchesDe(p);
+  if(tr){
+    for(var i = 0; i < tr.length; i++){
+      if(tr[i].jusqua === null || qte <= tr[i].jusqua){
+        return tr[i].forfait ? arrondi2(tr[i].valeur) : arrondi2(qte * tr[i].valeur);
+      }
+    }
+  }
+  var place = puPlaceDe(p);
+  if(place > 0) return arrondi2(base + Math.max(0, qte - 1) * place);
+  var m = arrondi2(qte * base);
+  var mini = puMiniDe(p);
+  if(mini > 0 && qte > 0 && m < mini) return mini;
+  return m;
+}
+/* Le mot qui dit au client ce qu'il achète quand la ligne passe en forfait. */
+function motBareme(p, qte){
+  var u = String((p && p.unite) || '').trim();
+  var n = nbBareme(qte);
+  var quant = (Math.round(n * 100) / 100).toString().replace('.', ',');
+  if(puPlaceDe(p) > 0) return quant + (n > 1 ? ' places' : ' place');
+  var tr = tranchesDe(p);
+  if(tr){
+    for(var i = 0; i < tr.length; i++){
+      if(tr[i].jusqua === null || n <= tr[i].jusqua){
+        return quant + (u ? ' ' + u : '') + (tr[i].forfait ? ' (forfait)' : '');
+      }
+    }
+  }
+  if(puMiniDe(p) > 0) return quant + (u ? ' ' + u : '') + ' (minimum de facturation)';
+  return quant + (u ? ' ' + u : '');
+}
+/* Pose le barème sur une ligne. La ligne garde toujours la quantité que le
+   commercial a saisie dans « qteSaisie » : sans elle, une ligne passée en
+   forfait d'une unité ferait oublier à l'écran les 3 places ou les 120 m². */
+/* Le tarif unitaire honnête pour cette quantité, ou 0 s'il n'y en a pas.
+   Une moquette de 80 m² se facture 5 € le mètre : c'est un vrai tarif, il
+   doit s'écrire tel quel. Un tapis de 2 m² à 70 €, lui, n'a pas de prix au
+   mètre qu'on puisse montrer sans mentir — il passe en forfait. */
+function puHonnete(p, qte){
+  var tr = tranchesDe(p);
+  if(tr){
+    for(var i = 0; i < tr.length; i++){
+      if(tr[i].jusqua === null || qte <= tr[i].jusqua){
+        return tr[i].forfait ? 0 : tr[i].valeur;
+      }
+    }
+    return 0;
+  }
+  if(puPlaceDe(p) > 0) return qte === 1 ? (Number(prixCatalogue(p)) || 0) : 0;
+  var base = Number(prixCatalogue(p)) || 0;
+  var mini = puMiniDe(p);
+  if(mini > 0 && qte > 0 && arrondi2(qte * base) < mini) return 0;
+  return base;
+}
+function appliquerBareme(l, p){
+  if(!l || !p || !aUnBareme(p)) return l;
+  var saisie = Number(l.qteSaisie !== undefined ? l.qteSaisie : l.qte) || 0;
+  l.qteSaisie = saisie;
+  var montant = montantBareme(p, saisie);
+  var pu = puHonnete(p, saisie);
+  if(pu > 0 && Math.abs(arrondi2(saisie * pu) - montant) < 0.005){
+    /* Le barème se dit en « quantité × tarif » : la ligne reprend sa forme
+       habituelle, celle qui se lit le mieux. */
+    l.qte = saisie;
+    l.unite = p.unite;
+    l.pu = pu;
+    l.designation = p.designation;
+    return l;
+  }
+  l.qte = 1;
+  l.unite = 'forfait';
+  l.pu = montant;
+  l.designation = String(p.designation || '') + ' — ' + motBareme(p, saisie);
+  return l;
+}
+
 /* Pose une quantité sur une prestation. Zéro retire la ligne : c'est la même
    chose que ne l'avoir jamais saisie. */
 function poser(cle, qte){
@@ -1955,12 +2119,14 @@ function poser(cle, qte){
   if(qte < 0) qte = 0;
   var l = ligneDe(cle);
   if(!qte){ if(l) LIGNES.splice(LIGNES.indexOf(l), 1); return; }
-  if(l){ l.qte = qte; return; }
   var p = prestaDe(cle);
+  if(l){ l.qte = qte; l.qteSaisie = qte; if(p) appliquerBareme(l, p); return; }
   if(!p) return;
-  LIGNES.push({categorie:p.categorie, designation:p.designation, detail:p.detail || '',
+  var n = {categorie:p.categorie, designation:p.designation, detail:p.detail || '',
     qte:qte, unite:p.unite, pu:prixCatalogue(p), rem:REMISE.valeur, remMuet:REMISE.muet,
-    tva:(TAUX || p.tva), type:p.type, reference:p.reference || ''});
+    tva:(TAUX || p.tva), type:p.type, reference:p.reference || ''};
+  if(aUnBareme(p)){ n.qteSaisie = qte; appliquerBareme(n, p); }
+  LIGNES.push(n);
   ordonnerLignes();
 }
 
@@ -3495,7 +3661,7 @@ function enregistrerSuite(b, envoi, moi, secours){
       interventions: estRecurrent() ? 0 : (Number(val('fInterventions')) || 1),   // v108y
       delai: val('fDelai'),          // la phrase pour le client, rien de plus
       remise: REMISE.valeur,   // et reportée sur chaque ligne, pour que tout concorde
-      nature: NATURE || 'CHANTIER',   // ENTRETIEN | VITRERIE | FACADE | CHANTIER | REMISE
+      nature: NATURE || 'CHANTIER',   // ENTRETIEN | VITRERIE | FACADE | CHANTIER | REMISE | INJECTION
       origine: ORIGINE,                       // 'PROSPECTION' | 'ENTRANT' | 'BNI', pour le suivi
       lieuSignature: TYPE === 'PART' ? LIEU : '',   // commande le formulaire de rétractation
       passages: estRecurrent() ? PASSAGES : 0,
@@ -7457,11 +7623,13 @@ function poserAnnulation(annuler, btn){
   }, function(){ if(btn) libere(btn); erreur(attenteLisible()); });
 }
 
-/* Les cinq natures, proposées à l'écran du gérant comme au devis. */
+/* Les six natures, proposées à l'écran du gérant comme au devis.
+   « Extérieurs » couvre la façade ET la terrasse : les ranger sous « Façade »
+   n'avait aucun sens pour qui vend un nettoyage de dallage. */
 var NATURES_CHOIX = [
   {v:'ENTRETIEN', n:'Entretien'}, {v:'VITRERIE', n:'Vitrages'},
   {v:'CHANTIER', n:'Fin de chantier'}, {v:'REMISE', n:'Remise en état'},
-  {v:'FACADE', n:'Façade'}
+  {v:'FACADE', n:'Extérieurs'}, {v:'INJECTION', n:'Injection / extraction'}
 ];
 
 /* La fiche d'un chantier, qu'il existe déjà ou qu'on soit en train de le
@@ -8754,7 +8922,13 @@ var NATURES_VUE = {
   VITRERIE:  { nom: 'Vitrages',        t: '#1baf7a', f: '#d8f2e8', i: '#0a6d4a' },
   CHANTIER:  { nom: 'Fin de chantier', t: '#eb6834', f: '#fce3d9', i: '#a44418' },
   REMISE:    { nom: 'Remise en état',  t: '#6250d6', f: '#e6e2fb', i: '#4a3ab0' },
-  FACADE:    { nom: 'Façade',          t: '#eda100', f: '#fbecd1', i: '#8a5e00' },
+  FACADE:    { nom: 'Extérieurs',      t: '#eda100', f: '#fbecd1', i: '#8a5e00' },
+  /* L'injection-extraction est arrivée en décembre 2026. Le rose était la
+     seule teinte encore libre qui ne se confonde avec aucune des cinq :
+     le prune tirait sur le violet de la remise en état, la brique sur
+     l'orange du chantier, le turquoise sur le vert des vitrages.
+     Contrastes mesurés sur son fond : texte noir 17,3 et encre 5,8. */
+  INJECTION: { nom: 'Injection / extraction', t: '#d6468f', f: '#fbe3ef', i: '#a32468' },
   /* Le rendez-vous du commercial n'est pas une prestation : il se distingue
      des cinq natures vendues par un gris franc, qui ne concurrence aucune
      couleur de métier. Le validateur de palette le signale comme « lit
@@ -11747,7 +11921,8 @@ var MAIL_DERNIER = null, COMPO = null;
 function sujetDevisPour(nature){
   var n = String(nature || '').toUpperCase();
   var quoi = n === 'ENTRETIEN' ? 'entretien des locaux' : n === 'VITRERIE' ? 'nettoyage des vitrages'
-           : n === 'FACADE' ? 'nettoyage de façade' : n === 'REMISE' ? 'remise en état'
+           : n === 'FACADE' ? 'nettoyage extérieur' : n === 'REMISE' ? 'remise en état'
+           : n === 'INJECTION' ? 'nettoyage par injection-extraction'
            : n === 'CHANTIER' ? 'nettoyage de fin de chantier' : 'prestation de nettoyage';
   return 'Devis ' + quoi + ' — BREIZH BRILLANCE';
 }
