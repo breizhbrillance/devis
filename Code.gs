@@ -6162,7 +6162,12 @@ function jourValide_(v) {
 function naturesCatalogue_(v) {
   var vus = {}, sortie = [];
   String(v || '').toUpperCase().split(/[^A-Z]+/).forEach(function (m) {
-    if (m !== 'ENTRETIEN' && m !== 'VITRERIE' && m !== 'CHANTIER' && m !== 'REMISE' && m !== 'FACADE') return;
+    /* INJECTION doit figurer ici : une nature absente de cette liste est
+       jetee, la prestation se retrouve sans nature — et une prestation sans
+       nature se vend dans TOUTES les natures. C'est ainsi que les tapis et
+       les canapes sont apparus dans « Nettoyage exterieurs ». */
+    if (m !== 'ENTRETIEN' && m !== 'VITRERIE' && m !== 'CHANTIER' && m !== 'REMISE' &&
+        m !== 'FACADE' && m !== 'INJECTION') return;
     if (vus[m]) return;
     vus[m] = true; sortie.push(m);
   });
