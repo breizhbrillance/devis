@@ -190,6 +190,22 @@ var PDF = (function () {
        (voir nomClient ci-dessus). */
     if (txt(c.adresse).trim()) droite.push({ t: txt(c.adresse) });
     if ((txt(c.cp) + txt(c.ville)).trim()) droite.push({ t: (txt(c.cp) + ' ' + txt(c.ville)).trim() });
+    /* v111 — l'adresse du chantier, uniquement quand elle n'est pas celle du
+       client : sinon elle n'apprendrait rien et alourdirait le bloc. Le client
+       doit lire noir sur blanc où l'on vient travailler. */
+    var ch = devis.chantier || {};
+    function netAdr(s) {
+      s = txt(s);
+      if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return s.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+    }
+    if (netAdr(txt(ch.adresse) + ' ' + txt(ch.cp) + ' ' + txt(ch.ville)) &&
+        netAdr(txt(ch.adresse) + ' ' + txt(ch.cp) + ' ' + txt(ch.ville)) !==
+        netAdr(txt(c.adresse) + ' ' + txt(c.cp) + ' ' + txt(c.ville))) {
+      droite.push({ t: 'Chantier :', b: true });
+      if (txt(ch.adresse).trim()) droite.push({ t: txt(ch.adresse) });
+      if ((txt(ch.cp) + txt(ch.ville)).trim()) droite.push({ t: (txt(ch.cp) + ' ' + txt(ch.ville)).trim() });
+    }
     if (txt(c.tel).trim()) droite.push({ t: 'Port. : ' + txt(c.tel) });
     if (txt(c.email).trim()) droite.push({ t: 'Email : ' + txt(c.email) });
     if (txt(c.siret).trim()) droite.push({ t: 'N° SIRET : ' + txt(c.siret) });

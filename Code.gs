@@ -1709,11 +1709,17 @@ function reviserDevisRecu_(ligne, col, d, devis, reg, com) {
     SANS_CONTRAT: devis.sansContrat ? 'OUI' : '',
     PLACEMENT_SUGGERE: placementTexte_(devis.placement),
     NOTE_INTERNE: String(devis.noteInterne || '').trim(),
-    INTERVENTIONS: Math.max(0, Math.round(Number(devis.interventions) || 0)) || ''
+    INTERVENTIONS: Math.max(0, Math.round(Number(devis.interventions) || 0)) || '',
+    ADRESSE_CHANTIER: chantierDe_(devis).adresse,
+    CP_CHANTIER: chantierDe_(devis).cp,
+    VILLE_CHANTIER: chantierDe_(devis).ville
   };
   colonneAssuree_(SH.DEVIS, 'PLACEMENT_SUGGERE');
   colonneAssuree_(SH.DEVIS, 'NOTE_INTERNE');
   colonneAssuree_(SH.DEVIS, 'INTERVENTIONS');
+  colonneAssuree_(SH.DEVIS, 'ADRESSE_CHANTIER');
+  colonneAssuree_(SH.DEVIS, 'CP_CHANTIER');
+  colonneAssuree_(SH.DEVIS, 'VILLE_CHANTIER');
   colonneAssuree_(SH.DEVIS, 'ENGAGEMENT_MOIS'); colonneAssuree_(SH.DEVIS, 'RECONDUCTION'); colonneAssuree_(SH.DEVIS, 'SANS_CONTRAT');
   majDevis_(numero, maj);
 
@@ -1974,8 +1980,9 @@ function enregistrerVrai_(d, com) {
   var kmDevis = majorableKm_(devis.nature) ? kmDevis_(devis, communes) : '';
   /* Une commune encore inconnue entre dans la table avec le chiffre du
      commercial : le prochain devis n'aura plus à le ressaisir. */
-  if (kmDevis !== '' && kmTable_(c.cp, c.ville, communes) < 0) {
-    try { noterCommune_(c.cp, c.ville, kmDevis, 'COMMERCIAL'); } catch (eC2) {}
+  var chD = chantierDe_(devis);
+  if (kmDevis !== '' && kmTable_(chD.cp, chD.ville, communes) < 0) {
+    try { noterCommune_(chD.cp, chD.ville, kmDevis, 'COMMERCIAL'); } catch (eC2) {}
   }
   var v = {
     NUMERO: devis.numero, DATE: new Date(devis.date), COMMERCIAL: devis.commercial,
@@ -2019,11 +2026,21 @@ function enregistrerVrai_(d, com) {
     SANS_CONTRAT: devis.sansContrat ? 'OUI' : '',
     PLACEMENT_SUGGERE: placementTexte_(devis.placement),
     NOTE_INTERNE: String(devis.noteInterne || '').trim(),    // v108x — jamais au client
-    INTERVENTIONS: Math.max(0, Math.round(Number(devis.interventions) || 0)) || ''   // v108y
+    INTERVENTIONS: Math.max(0, Math.round(Number(devis.interventions) || 0)) || '',   // v108y
+    /* v111 — où l'on intervient. Le planning, les chantiers et la distance
+       lisent cette adresse-là, pas celle de la facturation. */
+    ADRESSE_CHANTIER: chD.adresse,
+    CP_CHANTIER: chD.cp,
+    VILLE_CHANTIER: chD.ville
   };
-  if (en.indexOf('NOTE_INTERNE') < 0 || en.indexOf('INTERVENTIONS') < 0) {
+  if (en.indexOf('NOTE_INTERNE') < 0 || en.indexOf('INTERVENTIONS') < 0 ||
+      en.indexOf('ADRESSE_CHANTIER') < 0 || en.indexOf('CP_CHANTIER') < 0 ||
+      en.indexOf('VILLE_CHANTIER') < 0) {
     colonneAssuree_(SH.DEVIS, 'NOTE_INTERNE');
     colonneAssuree_(SH.DEVIS, 'INTERVENTIONS');
+    colonneAssuree_(SH.DEVIS, 'ADRESSE_CHANTIER');
+    colonneAssuree_(SH.DEVIS, 'CP_CHANTIER');
+    colonneAssuree_(SH.DEVIS, 'VILLE_CHANTIER');
     en = shD.getRange(1, 1, 1, shD.getLastColumn()).getValues()[0].map(function (x) { return String(x).trim(); });
   }
   if (controleTarif) {
@@ -4564,8 +4581,14 @@ function natureLisible_(v) {
  * qu'en une fois, mais le camion roule quand même.
  */
 function majorableKm_(nature) {
-  var n = natureDevis_(nature);
-  return n === 'ENTRETIEN' || n === 'VITRERIE' || n === 'FACADE';
+  /* v111 — « les frais de déplacement en fonction du nombre de km, ce
+     paramètre est valable pour toutes les presta » (Simon, 8 novembre 2026).
+     La fin de chantier, la remise en état et l'injection / extraction en
+     étaient exclues : le camion roulait sans que personne ne le facture.
+     Le paramètre reste pour les appelants, et pour le jour où une nature
+     devrait de nouveau en sortir. */
+  natureDevis_(nature);
+  return true;
 }
 
 /* D'où vient le client. Tout ce qui n'est pas « appel entrant » est de la
@@ -4712,6 +4735,7 @@ function genererChantiers_(numero) {
   var suivant = prochainNumChantier_(sh, cId);
   var maintenant = new Date();
   var acces = String(devis.NOTE_COMMERCIAL || '').trim();   // codes, gardien, où sont les clés
+  var adrCh = adresseChantierLigne_(devis);
   var rows = [], rang = 0;
   for (var k = 0; k < combien; k++) {
     for (var p = 0; p < lots.length; p++) {
@@ -4719,7 +4743,9 @@ function genererChantiers_(numero) {
         ID: 'CH-' + ('000' + (suivant + rang)).slice(-4),
         NUMERO: devis.NUMERO,
         CLIENT: devis.CLIENT,
-        ADRESSE: devis.ADRESSE, CP: devis.CP, VILLE: devis.VILLE,
+        /* v111 — l'adresse du CHANTIER : c'est là que le salarié se rend, et
+           ce n'est pas toujours là qu'on envoie la facture. */
+        ADRESSE: adrCh.adresse, CP: adrCh.cp, VILLE: adrCh.ville,
         ACCES: acces,
         DATE: '', HEURE: '', PRESTATAIRE: '',
         STATUT: 'A PLANIFIER',
@@ -5170,9 +5196,10 @@ function contratDepuisDevis_(numero, qui) {
 
   var premier = passages[0]._date, dernier = passages[passages.length - 1]._date;
   var mensuel = Number(devis.TOTAL_HT_MENSUEL) || Number(devis.TOTAL_HT) || 0;
+  var adrR = adresseChantierLigne_(devis);
   var base = {
-    CLIENT: String(devis.CLIENT || ''), ADRESSE: String(devis.ADRESSE || ''),
-    CP: String(devis.CP || ''), VILLE: String(devis.VILLE || ''),
+    CLIENT: String(devis.CLIENT || ''), ADRESSE: adrR.adresse,
+    CP: adrR.cp, VILLE: adrR.ville,
     ACCES: String(devis.NOTE_COMMERCIAL || '').trim(),
     FREQUENCE: r.frequence, JOUR_MOIS: r.frequence === 'MENSUEL' ? premier.getDate() : '',
     DEBUT: new Date(premier.getFullYear(), premier.getMonth(), premier.getDate(), 12),
@@ -6419,12 +6446,69 @@ function kmTable_(cp, ville, communes) {
   return -1;
 }
 
+/**
+ * L'adresse où l'on intervient.
+ *
+ * Elle n'est pas toujours celle du client : une société peut avoir son siège à
+ * Rennes et faire nettoyer un local à Vannes, et c'est le local qui fait rouler
+ * le camion. Le commercial renseigne une adresse de chantier dans l'application
+ * ; tant qu'il n'y touche pas, elle vaut celle du client, et c'est le cas
+ * courant. Un devis d'avant cette version n'en porte aucune : il retombe sur
+ * l'adresse du client, exactement comme avant.
+ */
+function chantierDe_(devis) {
+  var c = (devis && devis.client) || {};
+  var ch = (devis && devis.chantier) || {};
+  var a = String(ch.adresse === undefined || ch.adresse === null ? '' : ch.adresse).trim();
+  var cp = String(ch.cp === undefined || ch.cp === null ? '' : ch.cp).trim();
+  var v = String(ch.ville === undefined || ch.ville === null ? '' : ch.ville).trim();
+  return {
+    adresse: a || String(c.adresse || '').trim(),
+    cp: cp || String(c.cp || '').trim(),
+    ville: v || String(c.ville || '').trim()
+  };
+}
+
+/**
+ * L'adresse de chantier portée par une ligne de l'onglet DEVIS.
+ *
+ * Les devis établis avant la v111 n'ont pas ces colonnes : on retombe alors
+ * sur l'adresse du client, qui était la seule connue — un chantier déjà posé
+ * garde ainsi l'adresse qu'il a toujours eue.
+ */
+function adresseChantierLigne_(d) {
+  var a = String((d && d.ADRESSE_CHANTIER) || '').trim();
+  var cp = String((d && d.CP_CHANTIER) || '').trim();
+  var v = String((d && d.VILLE_CHANTIER) || '').trim();
+  return {
+    adresse: a || String((d && d.ADRESSE) || ''),
+    cp: cp || String((d && d.CP) || ''),
+    ville: v || String((d && d.VILLE) || '')
+  };
+}
+
+/** Le chantier est-il ailleurs que chez le client ? */
+function chantierAilleurs_(devis) {
+  var c = (devis && devis.client) || {};
+  var ch = chantierDe_(devis);
+  return normNom_(ch.adresse + ' ' + ch.cp + ' ' + ch.ville) !==
+         normNom_(String(c.adresse || '') + ' ' + String(c.cp || '') + ' ' + String(c.ville || ''));
+}
+
 /** La distance retenue pour un devis : celle qu'il porte, sinon la table. */
 function kmDevis_(devis, communes) {
-  var c = (devis && devis.client) || {};
-  var k = Number(String(devis && devis.km !== undefined ? devis.km : '').replace(',', '.'));
-  if (isFinite(k) && k >= 0 && String(devis && devis.km).trim() !== '') return k;
-  var t = kmTable_(c.cp, c.ville, communes);
+  /* La distance écrite sur le devis l'emporte : le commercial a pu la
+     corriger sur place. Attention au champ ABSENT, qui n'est pas la même
+     chose qu'un champ vide : String(undefined) vaut « undefined », et la
+     version d'avant y lisait une distance, donc zéro kilomètre, sans jamais
+     consulter la table des communes. */
+  var brut = (devis && devis.km !== undefined && devis.km !== null) ? String(devis.km).trim() : '';
+  if (brut !== '') {
+    var k = Number(brut.replace(',', '.'));
+    if (isFinite(k) && k >= 0) return k;
+  }
+  var ch = chantierDe_(devis);
+  var t = kmTable_(ch.cp, ch.ville, communes);
   return t >= 0 ? t : 0;
 }
 
@@ -6841,12 +6925,12 @@ function controlerTarifs_(devis, reg, communes) {
      c'est elle qui fixe le supplément, elle ne doit pas être inventée. */
   if (majorableKm_(devis.nature) &&
       String(devis.km === undefined || devis.km === null ? '' : devis.km).trim() !== '') {
-    var c = devis.client || {};
-    var vue = kmTable_(c.cp, c.ville, communes);
+    var chC = chantierDe_(devis);
+    var vue = kmTable_(chC.cp, chC.ville, communes);
     var dite = Number(String(devis.km).replace(',', '.'));
     if (vue >= 0 && isFinite(dite) && Math.abs(vue - dite) > 1.01) {
       ecarts.push('distance ' + dite + ' km au lieu de ' + vue + ' km pour ' +
-                  (c.cp || '') + ' ' + (c.ville || ''));
+                  (chC.cp || '') + ' ' + (chC.ville || ''));
     }
   }
 
@@ -6992,6 +7076,14 @@ function devisArchive_(d, com) {
       ville: String(cible.VILLE || ''),
       plus2ans: (p2a === '' || p2a === undefined || p2a === null)
         ? null : (String(p2a).toUpperCase() === 'OUI')
+    },
+    /* v111 — l'adresse du chantier, pour que rouvrir un devis ne la perde pas.
+       Un devis d'avant n'en porte pas : l'application retombe alors sur
+       l'adresse du client, comme elle le faisait. */
+    chantier: {
+      adresse: String(cible.ADRESSE_CHANTIER || ''),
+      cp: String(cible.CP_CHANTIER || ''),
+      ville: String(cible.VILLE_CHANTIER || '')
     },
     objet: String(cible.OBJET || ''), nature: String(cible.NATURE || ''),
     passages: Number(cible.PASSAGES_MOIS) || 0,
@@ -9128,6 +9220,14 @@ function lienSignatureAppli_(d, com) {
     if (d.email && String(d.email).trim() !== String(cible.EMAIL || '').trim()) {
       try { majDevis_(vrai, { EMAIL: a }); } catch (eE) {}
     }
+    /* v111 — la date d'envoi au client, et le compteur de relances remis à
+       zéro : c'est de cette date que partent les relances automatiques. Un
+       devis renvoyé repart donc pour un tour, ce qui est le bon comportement
+       — le client vient de recevoir un exemplaire neuf. */
+    colonneAssuree_(SH.DEVIS, 'ENVOYE_LE');
+    colonneAssuree_(SH.DEVIS, 'RELANCES');
+    colonneAssuree_(SH.DEVIS, 'RELANCE_CLIENT_LE');
+    try { majDevis_(vrai, { ENVOYE_LE: new Date(), RELANCES: 0, RELANCE_CLIENT_LE: '' }); } catch (eEnv) {}
     tracerServeur_(com.nom, 'LIEN DE SIGNATURE', 'envoyé par e-mail à ' + a + (pj.length ? '' : ' (sans PDF)'), vrai, d.appareil || '');
     return { ok: true, envoye: true, a: a, pdf: pj.length > 0, numero: vrai, url: lienSignature_(vrai),
              tel: String(cible.TELEPHONE || ''), contact: String(cible.CONTACT || '') };
@@ -10184,6 +10284,11 @@ function automateQuotidien() {
     } catch (e) { /* une adresse invalide ne doit pas arrêter les autres */ }
   });
 
+  /* v111 — les relances au client, à J+4 puis J+10 de l'envoi. */
+  var relances = 0;
+  try { relances = relancerClients_(reg); }
+  catch (eRel) { tracerServeur_('SYSTEME', 'RELANCES ECHEC', String(eRel && eRel.message || eRel), '', ''); }
+
   // récapitulatif au gérant, une fois par semaine
   var jourRecap = Number(reg.recap_jour) || 1;
   var jourJs = new Date().getDay() || 7;   // 1 lundi … 7 dimanche
@@ -10192,10 +10297,135 @@ function automateQuotidien() {
   tracerServeur_('', 'AUTOMATE QUOTIDIEN',
     expires + ' expiré(s) · ' + aFacturer + ' à facturer · ' + envoyes + ' rappel(s) envoyé(s)' +
     (annules ? ' · ' + annules + ' chantier(s) annulé(s)' : '') +
-    (conflits ? ' · ' + conflits + ' intervention(s) à replacer' : ''),
+    (conflits ? ' · ' + conflits + ' intervention(s) à replacer' : '') +
+    (relances ? ' · ' + relances + ' client(s) relancé(s)' : ''),
     '', '');
   return { expires: expires, aFacturer: aFacturer, rappels: envoyes,
-           annules: annules, conflits: conflits };
+           annules: annules, conflits: conflits, relances: relances };
+}
+
+/**
+ * RELANCE AUTOMATIQUE DES DEVIS NON SIGNÉS
+ *
+ * Un devis envoyé au client et resté sans réponse est relancé deux fois : au
+ * quatrième jour, puis au dixième. Les délais se règlent dans REGLAGES, clé
+ * `relance_client_jours`, sous la forme « 4 ; 10 » — on peut en mettre moins,
+ * ou davantage, sans toucher au code.
+ *
+ * Ce qui arrête les relances, et c'est voulu :
+ *   · le commercial déclare le résultat dans l'application (signé, refusé, ou
+ *     à relancer lui-même) — le statut n'est plus REMIS, on se tait ;
+ *   · le client signe en ligne — le statut passe à SIGNE ;
+ *   · le devis n'est plus valable — relancer sur un devis périmé donnerait un
+ *     prix qu'on ne tient plus ;
+ *   · les deux relances sont parties.
+ *
+ * Un devis dont personne n'a jamais cliqué « envoyer au client » n'est jamais
+ * relancé : sans date d'envoi, il n'y a rien à relancer. Les devis établis
+ * avant cette version n'en portent pas — ils ne partiront donc pas en relance
+ * rétroactivement, ce qui évite d'arroser d'un coup des clients d'il y a trois
+ * mois le jour de la mise en service.
+ */
+function delaisRelance_(reg) {
+  var txt = String((reg && reg.relance_client_jours) || '').trim();
+  var out = [];
+  txt.split(/[;,\s]+/).forEach(function (m) {
+    var n = Number(String(m).replace(',', '.').trim());
+    if (isFinite(n) && n > 0) out.push(Math.round(n));
+  });
+  if (!out.length) out = [4, 10];
+  out.sort(function (a, b) { return a - b; });
+  return out;
+}
+
+function relancerClients_(reg) {
+  reg = reg || lireReglages_();
+  var delais = delaisRelance_(reg);
+  var auj = jour0_(new Date());
+  var partis = 0;
+
+  lireDevis_().forEach(function (d) {
+    if (!d.ENVOYE_LE) return;
+    var envoye = new Date(d.ENVOYE_LE);
+    if (isNaN(envoye.getTime())) return;
+
+    /* Seul un devis encore en attente se relance. */
+    var st = String(d.STATUT || '').toUpperCase().trim();
+    if (st !== 'REMIS') return;
+    if (String(d.SIGNE || '').toUpperCase() === 'OUI') return;
+
+    /* Un devis périmé ne se relance pas : le prix n'est plus tenu. */
+    if (d.VALIDITE) {
+      var val = new Date(d.VALIDITE);
+      if (!isNaN(val.getTime()) && jour0_(val) < auj) return;
+    }
+
+    var faites = Math.max(0, Math.round(Number(d.RELANCES) || 0));
+    if (faites >= delais.length) return;
+
+    var jours = Math.floor((auj.getTime() - jour0_(envoye).getTime()) / 86400000);
+    if (jours < delais[faites]) return;
+
+    var a = String(d.EMAIL || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a)) return;
+
+    var num = String(d.NUMERO || '').trim();
+    var copie = [];
+    var com = trouverPersonne_(d.COMMERCIAL);
+    if (com && com.email) copie.push(com.email);
+
+    var pj = [];
+    var idPdf = idDrive_(d.LIEN_PDF);
+    if (idPdf) { try { pj.push(DriveApp.getFileById(idPdf).getBlob()); } catch (ePj) {} }
+
+    try {
+      envoyerMail_({
+        to: a, cc: copie.join(','),
+        subject: 'Votre devis ' + num + ' — ' + (reg.societe_nom || 'BREIZH BRILLANCE'),
+        name: String(reg.societe_nom || 'Devis'),
+        replyTo: (com && com.email) || String(reg.societe_email || ''),
+        htmlBody: corpsRelance_(d, reg, faites + 1, delais.length),
+        attachments: pj
+      }, reg);
+    } catch (eM) {
+      tracerServeur_('SYSTEME', 'RELANCE ECHEC', String(eM && eM.message || eM), num, '');
+      return;
+    }
+
+    colonneAssuree_(SH.DEVIS, 'RELANCES');
+    colonneAssuree_(SH.DEVIS, 'RELANCE_CLIENT_LE');
+    try { majDevis_(num, { RELANCES: faites + 1, RELANCE_CLIENT_LE: new Date() }); } catch (eU) {}
+    tracerServeur_('SYSTEME', 'RELANCE CLIENT',
+                   'relance ' + (faites + 1) + ' sur ' + delais.length + ' à ' + a +
+                   ' (' + jours + ' jours après l\'envoi)', num, '');
+    partis++;
+  });
+
+  return partis;
+}
+
+/* Le texte de la relance. Court : le client a déjà tout reçu, on ne lui
+   réexplique pas le devis, on lui rend la signature facile. */
+function corpsRelance_(d, reg, rang, total) {
+  var num = String(d.NUMERO || '').trim();
+  var ttc = Number(d.TOTAL_TTC) || 0;
+  var derniere = rang >= total;
+  return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">' +
+    '<p>Bonjour,</p>' +
+    '<p>Nous vous avons adressé le devis <b>' + num + '</b>' +
+    (ttc > 0 ? ', d\'un montant de <b>' + nb_(ttc) + ' \u20ac TTC</b>' : '') +
+    ', et nous n\'avons pas encore eu votre retour.</p>' +
+    (derniere
+      ? '<p>Nous ne vous en reparlerons plus : si le projet n\'est plus d\'actualité, ' +
+        'vous pouvez simplement ignorer ce message.</p>'
+      : '<p>Si vous avez la moindre question sur le contenu ou sur le prix, ' +
+        'répondez à ce message : nous y revenons avec vous.</p>') +
+    '<p style="margin:22px 0"><a href="' + lienSignature_(num) + '" style="background:#004C92;color:#fff;' +
+    'padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Signer le devis en ligne</a></p>' +
+    '<p style="font-size:12px;color:#6b7280">Un clic, une signature au doigt ou à la souris : c\'est tout. ' +
+    'Vous recevrez aussitôt votre copie signée.</p>' +
+    '<p>Belle journée,</p>' + signatureHtml_(reg) +
+    '</div>';
 }
 
 function envoyerRecap_(reg, aFacturer) {

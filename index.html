@@ -953,11 +953,23 @@
       <div><label>Téléphone</label><input id="cTel" type="tel" inputmode="tel"></div>
       <div><label>E-mail</label><input id="cEmail" type="email" inputmode="email" autocapitalize="off"></div>
     </div>
-    <label id="lAdresse">Adresse du site à nettoyer</label>
-    <input id="cAdresse">
+    <label id="lAdresse">Adresse du client</label>
+    <input id="cAdresse" oninput="majChantier()">
     <div class="row">
-      <div style="max-width:130px"><label>Code postal</label><input id="cCp" inputmode="numeric" oninput="majKm()"></div>
-      <div><label>Ville</label><input id="cVille" oninput="majKm()" onchange="majKm()"></div>
+      <div style="max-width:130px"><label>Code postal</label><input id="cCp" inputmode="numeric" oninput="majChantier()"></div>
+      <div><label>Ville</label><input id="cVille" oninput="majChantier()" onchange="majChantier()"></div>
+    </div>
+    <!-- v111 — L'adresse où l'on intervient n'est pas toujours celle à qui on
+         envoie la facture : un siège à Rennes, un local à nettoyer à Vannes.
+         C'est elle qui donne la distance, et c'est elle que le salarié lit sur
+         son chantier. Tant que le commercial n'y touche pas, elle recopie
+         l'adresse du client — le cas courant, sans saisie en plus. -->
+    <label id="lChantier">Adresse du chantier</label>
+    <div class="mini" id="noteChantier">Reprend l'adresse ci-dessus. À changer si l'intervention a lieu ailleurs.</div>
+    <input id="chAdresse" oninput="saisirChantier()">
+    <div class="row">
+      <div style="max-width:130px"><label>Code postal</label><input id="chCp" inputmode="numeric" oninput="saisirChantier()"></div>
+      <div><label>Ville</label><input id="chVille" oninput="saisirChantier()" onchange="saisirChantier()"></div>
     </div>
     <!-- La distance ne sert qu'à l'entretien : chaque passage est un trajet. -->
     <div id="blocKm" class="hide">
@@ -1739,11 +1751,11 @@
   </div>
 </dialog>
 
-<script src="config.js?v=109"></script>
-<script src="jspdf.umd.min.js?v=109"></script>
-<script src="police.js?v=109"></script>
-<script src="logo.js?v=109"></script>
-<script src="pdf.js?v=109"></script>
-<script src="app.js?v=109"></script>
+<script src="config.js?v=111"></script>
+<script src="jspdf.umd.min.js?v=111"></script>
+<script src="police.js?v=111"></script>
+<script src="logo.js?v=111"></script>
+<script src="pdf.js?v=111"></script>
+<script src="app.js?v=111"></script>
 </body>
 </html>

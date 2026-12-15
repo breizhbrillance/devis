@@ -367,7 +367,7 @@ function demarrer(){
    application posée sur l'écran d'accueil garde sa propre copie du site : elle
    peut rester sur une ancienne version alors que Safari a la nouvelle. Sans ce
    repère, impossible de savoir laquelle tourne. */
-var VERSION_APP = 'v109';
+var VERSION_APP = 'v111';
 
 /* v93 — le mode sombre. La classe est posée dans le <head> avant le premier
    dessin ; ici on ne fait que basculer, garder le choix, et dire sur chaque
@@ -1523,7 +1523,12 @@ function estFacade(){ return NATURE === 'FACADE'; }
 /* Les natures qui se vendent sur un secteur : l'équipe part de l'agence, et le
    trajet se paie. Une vitrerie compte, au contrat comme en une seule fois ; une
    façade ne se vend qu'en une fois, mais le camion roule quand même. */
-function estMajorableKm(){ return estEntretien() || estVitrerie() || estFacade(); }
+/* v111 — « les frais de déplacement en fonction du nombre de km, ce paramètre
+   est valable pour toutes les presta » (Simon). La fin de chantier, la remise
+   en état et l'injection / extraction en étaient exclues : le camion roulait
+   sans que personne ne le facture. Le jumeau de cette règle est au bureau,
+   dans majorableKm_ : les deux doivent dire la même chose. */
+function estMajorableKm(){ return true; }
 /* Le devis se répète-t-il dans le mois ? Un entretien, toujours. Une vitrerie,
    seulement si elle est vendue au contrat. C'est cette question, et non la
    nature seule, qui commande la mensualisation du total et la planification. */
@@ -2695,6 +2700,67 @@ function prixAvecKm(pu, taux){
   var v = (Number(pu)||0) * (1 + (taux||0));
   return Math.round(Math.round(v / pas) * pas * 100) / 100;
 }
+/* ====================== L'ADRESSE DU CHANTIER ======================
+   Elle vaut celle du client tant que le commercial n'y a pas touché : il n'a
+   rien à saisir dans le cas courant, et tout à changer dans l'autre. Dès
+   qu'il écrit dedans, elle cesse de suivre — sinon la première correction
+   apportée à l'adresse du client l'effacerait sous ses doigts. */
+var CH_AUTO = true;      // le chantier recopie-t-il encore le client ?
+
+function chantierSaisi(){
+  return {adresse: val('chAdresse'), cp: val('chCp'), ville: val('chVille')};
+}
+/* Le chantier est-il ailleurs que chez le client ? Comparaison à la casse et
+   aux accents près : « 12 RUE DES LILAS » n'est pas une autre adresse. */
+function chantierAilleurs(){
+  function net(s){
+    s = String(s || '');
+    if(s.normalize) s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    return s.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+  }
+  return net(val('chAdresse') + ' ' + val('chCp') + ' ' + val('chVille')) !==
+         net(val('cAdresse') + ' ' + val('cCp') + ' ' + val('cVille'));
+}
+/* L'adresse du client vient de changer : le chantier la suit, s'il la suivait. */
+function majChantier(){
+  if(CH_AUTO){
+    if($('chAdresse')) $('chAdresse').value = val('cAdresse');
+    if($('chCp'))      $('chCp').value      = val('cCp');
+    if($('chVille'))   $('chVille').value   = val('cVille');
+  }
+  noteChantier();
+  majKm();
+}
+/* Le commercial écrit dans l'adresse du chantier : elle ne suit plus. */
+function saisirChantier(){
+  CH_AUTO = false;
+  noteChantier();
+  majKm();
+}
+function noteChantier(){
+  var n = $('noteChantier');
+  if(!n) return;
+  n.textContent = CH_AUTO
+    ? 'Reprend l\'adresse ci-dessus. À changer si l\'intervention a lieu ailleurs.'
+    : (chantierAilleurs()
+        ? 'Le chantier est à une autre adresse que le client : c\'est elle qui compte pour la distance et pour le salarié.'
+        : 'Même adresse que le client.');
+}
+
+/* Remplir les trois champs du chantier. Sans valeur, ils recopient le client
+   — c'est le cas d'un devis neuf comme d'un devis d'avant la v111. */
+function poserChantier(ch){
+  ch = ch || {};
+  var a = String(ch.adresse || '').trim();
+  var cp = String(ch.cp || '').trim();
+  var v = String(ch.ville || '').trim();
+  if($('chAdresse')) $('chAdresse').value = a || val('cAdresse');
+  if($('chCp'))      $('chCp').value      = cp || val('cCp');
+  if($('chVille'))   $('chVille').value   = v || val('cVille');
+  if(a || cp || v) CH_AUTO = false;
+  noteChantier();
+}
+
 /* Le champ : rempli d'après la commune, et modifiable. */
 function majKm(){
   var b = $('blocKm');
@@ -2702,7 +2768,7 @@ function majKm(){
   var visible = estMajorableKm() && baremeKm().length > 0;
   b.classList.toggle('hide', !visible);
   if(!visible){ KM = ''; KM_AUTO = false; if($('cKm')) $('cKm').value = ''; return; }
-  var t = kmTable(val('cCp'), val('cVille'));
+  var t = kmTable(val('chCp'), val('chVille'));
   if(t >= 0 && (KM_AUTO || String(KM).trim() === '')){
     KM = String(t); KM_AUTO = true;
   }
@@ -3437,6 +3503,7 @@ function sauverBrouillon(){
                     remise:{valeur:REMISE.valeur, muet:REMISE.muet},
                     nature:NATURE, sansContrat:SANS_CONTRAT, passages:PASSAGES, etat:ETAT, engagement:ENGAGEMENT,
                     km:KM, kmAuto:KM_AUTO, origine:ORIGINE, lieu:LIEU,
+                    chantier:chantierSaisi(), chantierAuto:CH_AUTO,
                     modif:MODIF});
 }
 function restaurer(b){
@@ -3455,6 +3522,8 @@ function restaurer(b){
   PASSAGES = Number(b.passages) || 0;
   KM = (b.km === undefined || b.km === null) ? '' : String(b.km);
   KM_AUTO = b.kmAuto !== false;
+  CH_AUTO = b.chantierAuto !== false;
+  poserChantier(b.chantier);
   REMISE = {valeur:0, muet:false};
   if(b.remise && typeof b.remise === 'object'){
     REMISE = {valeur:Number(b.remise.valeur)||0, muet:!!b.remise.muet};
@@ -3644,6 +3713,10 @@ function enregistrerSuite(b, envoi, moi, secours){
       /* La distance retenue : c'est elle qui a relevé les prix unitaires, et
          c'est sur elle que le bureau refera le calcul. */
       km: estMajorableKm() && String(KM).trim() !== '' ? kmDevis() : '',
+      /* v111 — où l'on intervient. Le bureau y mesure la distance, en fait
+         l'adresse des interventions, et l'imprime quand elle diffère de celle
+         du client. */
+      chantier: chantierSaisi(),
       date: new Date().toISOString(),
       validite: new Date(Date.now()+jours*86400000).toISOString(),
       /* En modification, le devis reste à celui qui l'a établi : le gérant qui
@@ -4601,6 +4674,10 @@ function ouvrirModificationEnr(e, horsAppareil){
     SANS_CONTRAT = !!d.sansContrat;
     PASSAGES = Number(d.passages) || 0;
     KM = (d.km === undefined || d.km === null) ? '' : String(d.km);
+    /* v111 — l'adresse du chantier telle que le bureau la connaît. Un devis
+       d'avant n'en porte pas : on retombe alors sur l'adresse du client, ce
+       qui est exactement ce qu'il avait. */
+    poserChantier(d.chantier);
     KM_AUTO = false;                // la distance du devis, pas celle d'aujourd'hui
     majNature();
     majKm();
@@ -4774,6 +4851,10 @@ function dupliquerEnr(e){
     SANS_CONTRAT = !!d.sansContrat;
     PASSAGES = Number(d.passages) || 0;
     KM = (d.km === undefined || d.km === null) ? '' : String(d.km);
+    /* v111 — l'adresse du chantier telle que le bureau la connaît. Un devis
+       d'avant n'en porte pas : on retombe alors sur l'adresse du client, ce
+       qui est exactement ce qu'il avait. */
+    poserChantier(d.chantier);
     KM_AUTO = true;
     majNature();
     majKm();
@@ -9419,10 +9500,12 @@ function nouveauDevis(){
   NATURE = null; PASSAGES = 0; SANS_CONTRAT = false; ENGAGEMENT = { mois: 0, tacite: true }; try{ peindreEngagement(); }catch(e){}
   ETAT = 'NORMAL';
   KM = ''; KM_AUTO = true;
+  CH_AUTO = true; poserChantier(null);
   GRP = {};
   PHOTO_ID = null;
   cacherSugg();
-  ['cSociete','cSiret','cTva','cCiv','cContact','cTel','cEmail','cAdresse','cCp','cVille','cKm','fSignataire','fNotes','fObjet','fDelai','fDate','fPlaceDate','fPlaceHeure','fNoteInterne']
+  ['cSociete','cSiret','cTva','cCiv','cContact','cTel','cEmail','cAdresse','cCp','cVille',
+   'chAdresse','chCp','chVille','cKm','fSignataire','fNotes','fObjet','fDelai','fDate','fPlaceDate','fPlaceHeure','fNoteInterne']
     .forEach(function(id){ if($(id)) $(id).value=''; });
   if($('fInterventions')) $('fInterventions').value = '1';
   $('fEnvoi').checked = false;
@@ -9565,7 +9648,8 @@ function prFaireDevis(){
   $('cEmail').value = p.mail || '';
   $('cAdresse').value = p.adresse || '';
   $('cVille').value = p.ville || '';
-  majKm();
+  CH_AUTO = true;
+  majChantier();
   tracer('DEVIS DEPUIS PROSPECT', p.nom || '', '');
   sauverBrouillon();
   etape(2);
