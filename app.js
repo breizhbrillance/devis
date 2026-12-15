@@ -367,7 +367,7 @@ function demarrer(){
    application posée sur l'écran d'accueil garde sa propre copie du site : elle
    peut rester sur une ancienne version alors que Safari a la nouvelle. Sans ce
    repère, impossible de savoir laquelle tourne. */
-var VERSION_APP = 'v111';
+var VERSION_APP = 'v112';
 
 /* v93 — le mode sombre. La classe est posée dans le <head> avant le premier
    dessin ; ici on ne fait que basculer, garder le choix, et dire sur chaque
@@ -2798,10 +2798,19 @@ function noteKm(){
     (KM_AUTO ? '' : ' (saisi)');
 }
 
-/* Ce que le devis contient vraiment : les prestations, prix relevés de
-   l'éloignement du client sur un entretien, puis la majoration d'état des
-   lieux sur une intervention. Jamais les deux : un entretien n'est pas majoré,
-   et une intervention ne paie pas la distance. */
+/* Ce que le devis contient vraiment : les prestations, dont le prix est relevé
+   de deux choses qui n'ont rien à voir l'une avec l'autre — l'éloignement du
+   chantier, qui paie le trajet, et l'état du site, qui paie le travail en plus.
+   Les deux se cumulent, dans cet ordre : d'abord les kilomètres, puis l'état.
+   Rien de tout cela n'apparaît sur le devis : ce sont les prix eux-mêmes qui le
+   portent, ligne par ligne, et le nombre de lignes ne bouge pas.
+
+   v112 — jusqu'ici l'application écrivait `pctE = taux ? 0 : majorationPct()` :
+   dès qu'il y avait des kilomètres, la majoration d'état des lieux passait à la
+   trappe. Tant que seuls l'entretien, les vitrages et les extérieurs payaient la
+   distance, cela ne se voyait guère ; depuis que toutes les natures la paient,
+   un chantier sale et éloigné était facturé moins cher que son prix. Le bureau,
+   lui, a toujours attendu les deux : il refusait donc ces devis en écart. */
 function lignesDevis(){
   /* Le filet. Les écrans tiennent déjà les prix à jour, mais c'est par ici que
      passent le total, le PDF et l'envoi au bureau : un chemin qui aurait
@@ -2811,16 +2820,18 @@ function lignesDevis(){
   /* v108w — « il faut juste pas afficher la majoration et facturer plus cher
      chaque ligne, pour que ça se lisse » (Simon, après le devis Gastineau) :
      sur un site très sale, plus de ligne « Majoration pour état des lieux ».
-     Chaque prix du catalogue est relevé du taux, au dix-millième comme le
-     reste du devis ; une ligne libre garde son prix, décidé sur place. Le
-     prix d'avant est gardé sur la ligne (puAvantEtat) pour qu'une
+     Chaque prix est relevé du taux, au dix-millième comme le reste du devis ;
+     une ligne libre garde son prix, décidé sur place. Le prix d'avant l'état —
+     kilomètres compris — est gardé sur la ligne (puAvantEtat) pour qu'une
      modification ne relève pas une seconde fois. */
-  var pctE = taux ? 0 : majorationPct();
+  var pctE = majorationPct();
   return LIGNES.map(function(l){
     if(estLigneLibre(l) || (!taux && !pctE)) return l;
     var c = {}; for(var k in l){ if(l.hasOwnProperty(k)) c[k] = l[k]; }
-    if(taux) c.pu = prixAvecKm(l.pu, taux);
-    else { c.puAvantEtat = Number(l.pu) || 0; c.pu = prixAvecEtat(l.pu, pctE); }
+    var pu = Number(l.pu) || 0;
+    if(taux) pu = prixAvecKm(pu, taux);
+    if(pctE){ c.puAvantEtat = pu; pu = prixAvecEtat(pu, pctE); }
+    c.pu = pu;
     return c;
   });
 }
@@ -2833,6 +2844,12 @@ function prixAvecEtat(pu, pct){
    du catalogue : rien à faire (sansMajoration a retiré la ligne). */
 function retirerEtatDesPrix(lignesBrutes, etatSite, pctNote){
   if(etatSite !== 'TRES_SALE') return;
+  /* v112 — un contrat d'entretien ne porte JAMAIS la majoration d'état des
+     lieux (voir majorationPct) : la retirer reviendrait à baisser les prix de
+     quinze pour cent à chaque réouverture du devis. Le bureau, lui, ne l'a
+     jamais attendue sur un entretien — c'est bien l'application qui avait tort
+     de la défaire. */
+  if(estEntretien()) return;
   if((lignesBrutes || []).some(function(l){ return String((l && l.reference) || '') === REF_MAJ; })) return;
   var pct = Number(pctNote) || pctReglage('majoration_tres_sale');
   if(!(pct > 0)) return;
@@ -4681,8 +4698,11 @@ function ouvrirModificationEnr(e, horsAppareil){
     KM_AUTO = false;                // la distance du devis, pas celle d'aujourd'hui
     majNature();
     majKm();
-    retirerKmDesPrix();
+    /* v112 — on défait dans l'ordre inverse de la pose : l'état d'abord, qui
+       rend les prix kilomètres compris, puis les kilomètres. L'inverse
+       laisserait une part de l'une dans l'autre. */
     retirerEtatDesPrix(d.lignes, d.etatSite, d.majorationPct);
+    retirerKmDesPrix();
     ETAT = (d.etatSite === 'TRES_SALE') ? 'TRES_SALE' : 'NORMAL';
     ORIGINE = origineNorm(d.origine);
     LIEU = (d.lieuSignature === 'AGENCE') ? 'AGENCE' : 'CLIENT';

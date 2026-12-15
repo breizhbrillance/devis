@@ -1,7 +1,7 @@
 /* Service worker : met l'application en cache pour qu'elle démarre sans réseau.
    Après toute modification des fichiers, incrémenter VERSION pour forcer la mise à jour. */
 
-var VERSION = 'devis-v111';
+var VERSION = 'devis-v112';
 
 /* Les adresses mises en réserve doivent être celles que la page demande, ?v=
    compris : une réserve qui porte « app.js?v=58 » alors que la page réclame
@@ -10,14 +10,14 @@ var VERSION = 'devis-v111';
 var FICHIERS = [
   './',
   'index.html',
-  'config.js?v=111',
-  'jspdf.umd.min.js?v=111',
-  'police.js?v=111',
-  'logo.js?v=111',
-  'pdf.js?v=111',
+  'config.js?v=112',
+  'jspdf.umd.min.js?v=112',
+  'police.js?v=112',
+  'logo.js?v=112',
+  'pdf.js?v=112',
   'visionneuse.js?v=55',
   'visionneuse.worker.js?v=55',
-  'app.js?v=111',
+  'app.js?v=112',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png'
